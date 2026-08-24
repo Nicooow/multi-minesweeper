@@ -1,0 +1,579 @@
+(() => {
+  'use strict';
+
+  const $ = (sel) => document.querySelector(sel);
+
+  const ui = {
+    home: $('#home'),
+    game: $('#game'),
+    btnCreate: $('#btn-create'),
+    inputCode: $('#input-code'),
+    btnJoin: $('#btn-join'),
+    roomCode: $('#room-code'),
+    btnCopy: $('#btn-copy'),
+    btnQuit: $('#btn-quit'),
+    board: $('#board'),
+    boardScroll: $('#board-scroll'),
+    banner: $('#banner'),
+    bannerTitle: $('#banner-title'),
+    bannerSub: $('#banner-sub'),
+    minesLeft: $('#mines-left'),
+    timer: $('#timer'),
+    phaseBadge: $('#phase-badge'),
+    players: $('#players'),
+    selDiff: $('#set-diff'),
+    inW: $('#set-w'),
+    inH: $('#set-h'),
+    inM: $('#set-m'),
+    rowCustom: $('#row-custom'),
+    btnSettings: $('#btn-settings'),
+    setNote: $('#set-note'),
+    chatLog: $('#chat-log'),
+    chatForm: $('#chat-form'),
+    chatInput: $('#chat-input'),
+    cursors: $('#cursors'),
+    toast: $('#toast'),
+    modal: $('#modal'),
+    modalTitle: $('#modal-title'),
+    modalInput: $('#modal-input'),
+    modalOk: $('#modal-ok'),
+    modalRand: $('#modal-rand'),
+  };
+
+  let ws = null;
+  let myId = null;
+  let state = null;
+  let wantGame = false;
+  let session = null;
+  let reconnectTimer = null;
+  const pendingOpen = [];
+
+  const GAP = 2;
+  let builtDims = null;
+  let prevHtml = null;
+  let suppressClickUntil = 0;
+  const cursorEls = new Map();
+  let lastCursorSent = 0;
+
+  function send(obj) {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+  }
+
+  let toastTimer = null;
+  function toast(msg) {
+    ui.toast.textContent = msg;
+    ui.toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => ui.toast.classList.remove('show'), 2800);
+  }
+
+  function connect() {
+    return new Promise((resolve) => {
+      if (ws && ws.readyState === WebSocket.OPEN) return resolve();
+      if (ws && ws.readyState === WebSocket.CONNECTING) {
+        pendingOpen.push(resolve);
+        return;
+      }
+      ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+      ws.onopen = () => {
+        pendingOpen.splice(0).forEach((fn) => fn());
+        resolve();
+      };
+      ws.onmessage = (e) => {
+        let msg;
+        try { msg = JSON.parse(e.data); } catch { return; }
+        handleMessage(msg);
+      };
+      ws.onclose = () => {
+        pendingOpen.splice(0).forEach((fn) => fn());
+        onLostConnection();
+      };
+    });
+  }
+
+  function onLostConnection() {
+    if (!wantGame) return;
+    toast('⚠️ Connexion perdue, reconnexion…');
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(async () => {
+      await connect();
+      if (session && wantGame) {
+        if (session.code) send({ type: 'join', code: session.code, name: session.name });
+        else send({ type: 'create', name: session.name });
+      }
+    }, 1500);
+  }
+
+  function handleMessage(msg) {
+    switch (msg.type) {
+      case 'init':
+        myId = msg.youId;
+        applyState(msg.state);
+        enterGame();
+        break;
+      case 'sync':
+        applyState(msg.state);
+        break;
+      case 'chat':
+        addChatLine(msg);
+        break;
+      case 'cursor':
+        onRemoteCursor(msg);
+        break;
+      case 'error':
+        onError(msg.message);
+        break;
+      default:
+        break;
+    }
+  }
+
+  function onError(message) {
+    toast('⚠️ ' + message);
+    if (/introuvable|complet/i.test(message) && wantGame) resetToHome();
+  }
+
+  function applyState(st) {
+    const dimsChanged =
+      !state ||
+      state.settings.width !== st.settings.width ||
+      state.settings.height !== st.settings.height;
+    state = st;
+    if (session) session.code = st.code;
+    renderHeader();
+    renderPlayers();
+    renderStatus();
+    renderSettingsPanel();
+    renderBanner();
+    if (dimsChanged || !builtDims) buildBoard();
+    updateBoard();
+  }
+
+  function enterGame() {
+    ui.home.classList.add('hidden');
+    ui.game.classList.remove('hidden');
+    document.body.classList.add('in-game');
+    requestAnimationFrame(layoutBoard);
+  }
+
+  function resetToHome() {
+    wantGame = false;
+    session = null;
+    state = null;
+    myId = null;
+    clearTimeout(reconnectTimer);
+    ui.game.classList.add('hidden');
+    ui.home.classList.remove('hidden');
+    document.body.classList.remove('in-game');
+    ui.board.innerHTML = '';
+    builtDims = null;
+    prevHtml = null;
+    ui.chatLog.innerHTML = '';
+    for (const [, entry] of cursorEls) entry.wrap.remove();
+    cursorEls.clear();
+    history.replaceState(null, '', '/');
+    document.title = 'Démineur Multijoueur';
+  }
+
+  function savedName() {
+    return localStorage.getItem('dm-name') || '';
+  }
+
+  function saveName(name) {
+    try { localStorage.setItem('dm-name', name); } catch {}
+  }
+
+  const ADJ = ['Rapide', 'Astucieux', 'Furtif', 'Brave', 'Turbo', 'Cosmique', 'Sauvage', 'Adroit'];
+  const NOUN = ['Panda', 'Renard', 'Koala', 'Lynx', 'Taupe', 'Hibou', 'Castor', 'Furet'];
+  function randomName() {
+    return NOUN[Math.floor(Math.random() * NOUN.length)] + ADJ[Math.floor(Math.random() * ADJ.length)];
+  }
+
+  let askCb = null;
+  function askName(title, cb) {
+    ui.modalTitle.textContent = title;
+    ui.modalInput.value = savedName() || randomName();
+    ui.modal.classList.remove('hidden');
+    setTimeout(() => ui.modalInput.focus(), 30);
+    askCb = cb;
+  }
+
+  function confirmModal() {
+    let name = ui.modalInput.value.trim().slice(0, 16);
+    if (!name) name = randomName();
+    saveName(name);
+    ui.modal.classList.add('hidden');
+    const cb = askCb;
+    askCb = null;
+    if (cb) cb(name);
+  }
+
+  ui.modalOk.addEventListener('click', confirmModal);
+  ui.modalRand.addEventListener('click', () => { ui.modalInput.value = randomName(); });
+  ui.modalInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); confirmModal(); }
+  });
+
+  ui.btnCreate.addEventListener('click', async () => {
+    await connect();
+    askName('Créer un lobby', (name) => {
+      wantGame = true;
+      session = { code: null, name };
+      send({ type: 'create', name });
+    });
+  });
+
+  ui.btnJoin.addEventListener('click', async () => {
+    const code = ui.inputCode.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (code.length !== 5) {
+      toast('Le code du lobby contient 5 caractères.');
+      return;
+    }
+    await connect();
+    askName('Rejoindre ' + code, (name) => {
+      wantGame = true;
+      session = { code, name };
+      send({ type: 'join', code, name });
+    });
+  });
+
+  ui.inputCode.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') ui.btnJoin.click();
+  });
+
+  const lobbyParam = new URLSearchParams(location.search).get('lobby');
+  if (lobbyParam) {
+    ui.inputCode.value = lobbyParam.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
+  }
+
+  ui.btnQuit.addEventListener('click', () => {
+    send({ type: 'leave' });
+    resetToHome();
+  });
+
+  ui.btnCopy.addEventListener('click', async () => {
+    if (!state) return;
+    const url = `${location.origin}/?lobby=${state.code}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast('🔗 Lien copié ! Partagez-le pour rejoindre le lobby.');
+    } catch {
+      window.prompt('Copiez ce lien :', url);
+    }
+  });
+
+  function flagSvg(color) {
+    return `<svg class="ic" viewBox="0 0 24 24"><path d="M6 21V3" stroke="${color}" stroke-width="2.6" stroke-linecap="round"/><path d="M6 4h11.5l-3.4 3.8L17.5 11.5H6z" fill="${color}"/></svg>`;
+  }
+
+  function mineSvg() {
+    return `<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5.2" fill="#0d1322"/><g stroke="#0d1322" stroke-width="2" stroke-linecap="round"><line x1="12" y1="3" x2="12" y2="6.4"/><line x1="12" y1="17.6" x2="12" y2="21"/><line x1="3" y1="12" x2="6.4" y2="12"/><line x1="17.6" y1="12" x2="21" y2="12"/><line x1="5.6" y1="5.6" x2="8" y2="8"/><line x1="16" y1="16" x2="18.4" y2="18.4"/><line x1="18.4" y1="5.6" x2="16" y2="8"/><line x1="8" y1="16" x2="5.6" y2="18.4"/></g><circle cx="10.4" cy="10.4" r="1.5" fill="#e8edf7"/></svg>`;
+  }
+
+  function ownerColor(id) {
+    if (!id || !state) return '#94a3b8';
+    const p = state.players.find((p) => p.id === id);
+    return p ? p.color : '#94a3b8';
+  }
+
+  function buildBoard() {
+    const w = state.settings.width;
+    const h = state.settings.height;
+    ui.board.innerHTML = '';
+    ui.board.style.gridTemplateColumns = `repeat(${w}, var(--cell))`;
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < w * h; i++) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.dataset.i = i;
+      frag.appendChild(cell);
+    }
+    ui.board.appendChild(frag);
+    builtDims = [w, h];
+    prevHtml = null;
+    layoutBoard();
+  }
+
+  function layoutBoard() {
+    if (!builtDims) return;
+    const [w, h] = builtDims;
+    const rect = ui.boardScroll.getBoundingClientRect();
+    const availW = rect.width - 24;
+    const availH = rect.height - 24;
+    const size = Math.floor(Math.min(
+      40,
+      (availW - (w - 1) * GAP) / w,
+      (availH - (h - 1) * GAP) / h
+    ));
+    ui.board.style.setProperty('--cell', Math.max(16, size) + 'px');
+  }
+
+  window.addEventListener('resize', layoutBoard);
+
+  function updateBoard() {
+    if (!builtDims || !state) return;
+    const kids = ui.board.children;
+    const cells = state.cells;
+    const nums = state.nums;
+    const flags = state.flags;
+    const ended = state.phase === 'ended';
+    for (let i = 0; i < kids.length; i++) {
+      let html = '';
+      let cls = 'cell';
+      const c = cells[i];
+      if (c === 1) {
+        cls += ' open';
+        const nv = nums ? nums[i] : 0;
+        if (nv === -1) {
+          html = mineSvg();
+          if (i === state.culpritIndex) cls += ' boom';
+        } else if (nv > 0) {
+          html = `<span class="num n${nv}">${nv}</span>`;
+        }
+      } else if (c === 2) {
+        cls += ' flagged';
+        html = flagSvg(ownerColor(flags[i]));
+        if (ended && state.wrongFlags.includes(i)) cls += ' wrong';
+      }
+      const sig = cls + '\u0000' + html;
+      if (prevHtml && prevHtml[i] === sig) continue;
+      kids[i].className = cls;
+      kids[i].innerHTML = html;
+      if (!prevHtml) prevHtml = [];
+      prevHtml[i] = sig;
+    }
+  }
+
+  ui.board.addEventListener('click', (e) => {
+    const cell = e.target.closest('.cell');
+    if (!cell || Date.now() < suppressClickUntil) return;
+    if (!state || state.phase === 'ended') return;
+    const i = +cell.dataset.i;
+    const c = state.cells[i];
+    if (c === 0) {
+      send({ type: 'reveal', index: i });
+    } else if (c === 1 && state.nums && state.nums[i] > 0) {
+      send({ type: 'chord', index: i });
+    }
+  });
+
+  ui.board.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const cell = e.target.closest('.cell');
+    if (!cell || !state || state.phase === 'ended') return;
+    send({ type: 'flag', index: +cell.dataset.i });
+  });
+
+  ui.board.addEventListener('auxclick', (e) => {
+    if (e.button !== 1) return;
+    e.preventDefault();
+    const cell = e.target.closest('.cell');
+    if (cell && state && state.phase !== 'ended' && state.cells[+cell.dataset.i] === 1) {
+      send({ type: 'chord', index: +cell.dataset.i });
+    }
+  });
+
+  let lpTimer = null;
+  ui.board.addEventListener('touchstart', (e) => {
+    const cell = e.target.closest('.cell');
+    if (!cell) return;
+    lpTimer = setTimeout(() => {
+      suppressClickUntil = Date.now() + 700;
+      if (navigator.vibrate) navigator.vibrate(25);
+      if (state && state.phase !== 'ended') send({ type: 'flag', index: +cell.dataset.i });
+    }, 420);
+  }, { passive: true });
+
+  ['touchend', 'touchcancel', 'touchmove'].forEach((ev) =>
+    ui.board.addEventListener(ev, () => clearTimeout(lpTimer), { passive: true })
+  );
+
+  function sendCursor(x, y) {
+    if (!wantGame) return;
+    const now = performance.now();
+    if (now - lastCursorSent < 60) return;
+    lastCursorSent = now;
+    send({ type: 'cursor', x, y });
+  }
+
+  window.addEventListener('mousemove', (e) =>
+    sendCursor(e.clientX / innerWidth, e.clientY / innerHeight)
+  );
+
+  window.addEventListener('touchmove', (e) => {
+    const t = e.touches[0];
+    if (t) sendCursor(t.clientX / innerWidth, t.clientY / innerHeight);
+  }, { passive: true });
+
+  function onRemoteCursor(msg) {
+    if (!state) return;
+    let entry = cursorEls.get(msg.id);
+    if (!entry) {
+      const wrap = document.createElement('div');
+      wrap.className = 'cursor';
+      wrap.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 2l16 8.6-7.2 1.5-3.3 6.7z"/></svg><span class="tag"></span>';
+      ui.cursors.appendChild(wrap);
+      entry = { wrap, tag: wrap.querySelector('.tag'), timer: null };
+      cursorEls.set(msg.id, entry);
+    }
+    const p = state.players.find((p) => p.id === msg.id);
+    if (!p) {
+      entry.wrap.remove();
+      cursorEls.delete(msg.id);
+      return;
+    }
+    entry.wrap.style.setProperty('--c', p.color);
+    entry.tag.textContent = p.name;
+    entry.wrap.style.left = msg.x * 100 + '%';
+    entry.wrap.style.top = msg.y * 100 + '%';
+    entry.wrap.classList.add('live');
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(() => entry.wrap.classList.remove('live'), 2600);
+  }
+
+  function addChatLine(m) {
+    const nearBottom = ui.chatLog.scrollHeight - ui.chatLog.scrollTop - ui.chatLog.clientHeight < 60;
+    const line = document.createElement('div');
+    if (m.system) {
+      line.className = 'line sys';
+      line.textContent = m.text;
+    } else {
+      line.className = 'line';
+      const b = document.createElement('b');
+      b.style.color = m.color;
+      b.textContent = m.name + ' : ';
+      line.appendChild(b);
+      line.appendChild(document.createTextNode(m.text));
+    }
+    ui.chatLog.appendChild(line);
+    while (ui.chatLog.children.length > 200) ui.chatLog.firstChild.remove();
+    if (nearBottom) ui.chatLog.scrollTop = ui.chatLog.scrollHeight;
+  }
+
+  ui.chatForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = ui.chatInput.value.trim().slice(0, 300);
+    if (!text) return;
+    send({ type: 'chat', text });
+    ui.chatInput.value = '';
+  });
+
+  function renderHeader() {
+    ui.roomCode.textContent = state.code;
+    document.title = `${state.code} · Démineur Multijoueur`;
+  }
+
+  function renderPlayers() {
+    ui.players.innerHTML = '';
+    for (const p of state.players) {
+      const li = document.createElement('li');
+      const dot = document.createElement('span');
+      dot.className = 'dot';
+      dot.style.background = p.color;
+      dot.style.color = p.color;
+      li.appendChild(dot);
+      const name = document.createElement('span');
+      name.className = 'pname';
+      name.textContent = p.name + (p.id === myId ? ' (vous)' : '');
+      li.appendChild(name);
+      if (p.isOwner) {
+        const crown = document.createElement('span');
+        crown.className = 'crown';
+        crown.title = 'Hôte du lobby';
+        crown.textContent = '👑';
+        li.appendChild(crown);
+      }
+      const wins = document.createElement('span');
+      wins.className = 'wins';
+      wins.title = 'Manches gagnées';
+      wins.textContent = '🏆 ' + p.wins;
+      li.appendChild(wins);
+      ui.players.appendChild(li);
+    }
+    const ids = new Set(state.players.map((p) => p.id));
+    for (const [id, entry] of cursorEls) {
+      if (!ids.has(id)) {
+        entry.wrap.remove();
+        cursorEls.delete(id);
+      }
+    }
+  }
+
+  function setVal(el, v) {
+    if (document.activeElement !== el) el.value = v;
+  }
+
+  function renderSettingsPanel() {
+    const s = state.settings;
+    setVal(ui.selDiff, s.difficulty);
+    setVal(ui.inW, s.width);
+    setVal(ui.inH, s.height);
+    setVal(ui.inM, s.mines);
+    ui.rowCustom.classList.toggle('hidden', s.difficulty !== 'personnalise');
+    const isOwner = state.owner === myId;
+    const locked = state.phase === 'playing';
+    const can = isOwner && !locked;
+    [ui.selDiff, ui.inW, ui.inH, ui.inM, ui.btnSettings].forEach((el) => (el.disabled = !can));
+    ui.setNote.textContent = !isOwner
+      ? "Seul l'hôte peut modifier les paramètres."
+      : locked
+        ? 'Partie en cours — modifiable entre les manches.'
+        : '';
+  }
+
+  ui.selDiff.addEventListener('change', () => {
+    ui.rowCustom.classList.toggle('hidden', ui.selDiff.value !== 'personnalise');
+  });
+
+  ui.btnSettings.addEventListener('click', () => {
+    send({
+      type: 'settings',
+      difficulty: ui.selDiff.value,
+      width: +ui.inW.value || 9,
+      height: +ui.inH.value || 9,
+      mines: +ui.inM.value || 10,
+    });
+  });
+
+  function fmt(ms) {
+    const s = Math.floor(ms / 1000);
+    return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  function renderStatus() {
+    const flagN = state.flags.reduce((a, f) => a + (f ? 1 : 0), 0);
+    ui.minesLeft.textContent = '🚩 ' + Math.max(0, state.settings.mines - flagN);
+    ui.phaseBadge.textContent =
+      state.phase === 'waiting' ? 'En attente' : state.phase === 'playing' ? 'En jeu' : 'Terminé';
+    ui.phaseBadge.className = 'badge ' + state.phase;
+    tick();
+  }
+
+  function tick() {
+    if (!state) return;
+    let ms = 0;
+    if (state.phase === 'playing' && state.startedAt) ms = Date.now() - state.startedAt;
+    else if (state.phase === 'ended' && state.lastResult) ms = state.lastResult.timeMs;
+    ui.timer.textContent = '⏱ ' + fmt(ms);
+    if (state.phase === 'ended' && state.lastResult) {
+      const remain = Math.max(0, state.lastResult.endsAt - Date.now());
+      ui.bannerSub.textContent = `Nouvelle grille dans ${Math.ceil(remain / 1000)} s…`;
+    }
+  }
+
+  setInterval(tick, 500);
+
+  function renderBanner() {
+    if (state.phase !== 'ended' || !state.lastResult) {
+      ui.banner.classList.add('hidden');
+      return;
+    }
+    const r = state.lastResult;
+    ui.banner.classList.remove('hidden');
+    ui.banner.classList.toggle('win', r.win);
+    ui.banner.classList.toggle('lose', !r.win);
+    ui.bannerTitle.textContent = r.win
+      ? `🎉 Grille réussie en ${(r.timeMs / 1000).toFixed(1)} s !`
+      : `💥 ${r.culpritName || 'Quelqu’un'} a touché une mine…`;
+  }
+})();

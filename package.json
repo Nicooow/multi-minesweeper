@@ -1,0 +1,15 @@
+{
+  "name": "demineur-multijoueur",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Démineur classique multijoueur en temps réel",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/smoke.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "ws": "^8.18.0"
+  }
+}
