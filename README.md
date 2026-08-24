@@ -20,6 +20,10 @@ flags, shared live cursors and an integrated chat.
 - **Score tracking** — wins are counted per player (🏆) across rounds.
 - **Automatic rounds** — when a grid ends (won or lost), a fresh one starts
   automatically after a few seconds.
+- **Bilingual interface** — French and English, auto-detected from the browser and
+  switchable at any time with the FR/EN toggle.
+- **Light & dark themes** — follows the system preference by default, with a
+  ☀️/🌙 toggle to switch manually.
 - **Resilient client** — automatic reconnection after a network drop, and the
   pseudonym is remembered between sessions.
 
@@ -79,7 +83,9 @@ npm test
 ├── public/
 │   ├── index.html     # Single-page UI (home screen, board, side panels)
 │   ├── js/client.js   # WebSocket client: rendering, input, cursors, chat
-│   └── css/style.css  # Styling (dark theme)
+│   ├── js/i18n.js     # FR/EN dictionaries + translation engine (t())
+│   ├── js/theme.js    # Light/dark theme toggle
+│   └── css/style.css  # Styling (CSS variables, dark + light palettes)
 └── test/smoke.js      # End-to-end smoke test
 ```
 
@@ -89,7 +95,16 @@ npm test
   the front end — no build step.
 - **Protocol**: JSON messages over a single `/ws` endpoint (`create`, `join`,
   `reveal`, `flag`, `chord`, `settings`, `chat`, `cursor`, …); the server pushes
-  full state snapshots (`init`/`sync`) after every action.
+  full state snapshots (`init`/`sync`) after every action. Server-originated
+  strings (errors, system chat) travel as translation codes and are rendered in
+  each client's own language, so players with different languages share the same
+  lobby comfortably.
+- **i18n**: dictionaries live in `public/js/i18n.js`; static HTML is annotated
+  with `data-i18n*` attributes and dynamic strings go through `t(key, params)`
+  with `{param}` interpolation. The choice is persisted in `localStorage`.
+- **Theming**: all colors are CSS custom properties; a tiny inline script sets
+  `data-theme` on `<html>` before first paint (no flash), defaulting to the
+  system preference, overridable via the ☀️/🌙 button (`localStorage`).
 - **State** lives in memory (lobbies map): no database. Empty lobbies are garbage
   collected after ~2 minutes; dead sockets are reaped with a ping/pong heartbeat.
 - **Board scaling**: the cell size adapts so the whole grid fits the viewport,

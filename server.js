@@ -1,6 +1,7 @@
 'use strict';
 
 const http = require('http');
+const crypto = require('crypto');
 const os = require('os');
 const path = require('path');
 const express = require('express');
@@ -46,6 +47,12 @@ function cleanText(raw, maxLen) {
     .replace(/[\u0000-\u001f\u007f]/g, '')
     .trim()
     .slice(0, maxLen);
+}
+
+const PASSWORD_MAX = 32;
+
+function hashPassword(password, salt) {
+  return crypto.createHash('sha256').update(`${salt}:${password}`).digest('hex');
 }
 
 // Erreur destinée au client : traduite côté client à partir du code.
@@ -124,6 +131,30 @@ class Lobby {
     this.lastResult = null;
     this.culpritIndex = -1;
     this.wrongFlags = [];
+  }
+
+  setPassword(raw) {
+    const pw = cleanText(raw, PASSWORD_MAX);
+    if (!pw) {
+      this.passwordSalt = null;
+      this.passwordHash = null;
+      return;
+    }
+    this.passwordSalt = crypto.randomBytes(8).toString('hex');
+    this.passwordHash = hashPassword(pw, this.passwordSalt);
+  }
+
+  checkPassword(raw) {
+    if (!this.passwordHash) return true;
+    const pw = cleanText(raw, PASSWORD_MAX);
+    if (!pw) return false;
+    const candidate = Buffer.from(hashPassword(pw, this.passwordSalt), 'hex');
+    const expected = Buffer.from(this.passwordHash, 'hex');
+    return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
+  }
+
+  get hasPassword() {
+    return !!this.passwordHash;
   }
 
   addPlayer(ws, rawName) {
@@ -328,6 +359,7 @@ class Lobby {
       code: this.code,
       owner: this.owner,
       phase: this.phase,
+      hasPassword: this.hasPassword,
       settings: this.settings,
       startedAt: this.startedAt,
       lastResult: this.lastResult,
@@ -390,11 +422,16 @@ function handle(ws, msg) {
       let target;
       if (msg.type === 'create') {
         target = new Lobby();
+        target.setPassword(msg.password);
         lobbies.set(target.code, target);
       } else {
         const code = String(msg.code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, CODE_LEN);
         target = lobbies.get(code);
         if (!target) throw new ApiError('lobbyNotFound');
+        if (target.hasPassword) {
+          if (!cleanText(msg.password, PASSWORD_MAX)) throw new ApiError('passwordRequired');
+          if (!target.checkPassword(msg.password)) throw new ApiError('wrongPassword');
+        }
       }
       const player = target.addPlayer(ws, msg.name);
       ws._lobby = target;

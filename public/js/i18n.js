@@ -19,6 +19,7 @@
       lobbyLabel: 'Lobby',
       copyLink: '🔗 Copier le lien',
       copyLinkTitle: 'Copier le lien d’invitation',
+      themeToggle: 'Basculer thème clair/sombre',
       quit: 'Quitter',
 
       // Statut
@@ -97,6 +98,7 @@
       lobbyLabel: 'Lobby',
       copyLink: '🔗 Copy link',
       copyLinkTitle: 'Copy the invite link',
+      themeToggle: 'Toggle light/dark theme',
       quit: 'Leave',
 
       // Status
