@@ -48,6 +48,15 @@ function cleanText(raw, maxLen) {
     .slice(0, maxLen);
 }
 
+// Erreur destinée au client : traduite côté client à partir du code.
+class ApiError extends Error {
+  constructor(code, params) {
+    super(code);
+    this.code = code;
+    this.params = params;
+  }
+}
+
 function makeCode() {
   let code;
   do {
@@ -118,7 +127,7 @@ class Lobby {
   }
 
   addPlayer(ws, rawName) {
-    if (this.players.size >= MAX_PLAYERS) throw new Error('Lobby complet (8 joueurs maximum).');
+    if (this.players.size >= MAX_PLAYERS) throw new ApiError('lobbyFull');
     const used = new Set([...this.players.values()].map((p) => p.color));
     const free = COLORS.filter((c) => !used.has(c));
     const color = free.length ? free[rand(free.length)] : COLORS[rand(COLORS.length)];
@@ -145,7 +154,7 @@ class Lobby {
     if (this.players.size === 0) {
       this.emptySince = Date.now();
     } else {
-      this.system(`⛔ ${player.name} est parti.`);
+      this.system('sysLeft', { name: player.name });
       this.broadcastState();
     }
   }
@@ -155,10 +164,10 @@ class Lobby {
   }
 
   changeSettings(player, patch) {
-    if (player.id !== this.owner) throw new Error("Seul l'hôte peut modifier les paramètres.");
-    if (this.phase === 'playing') throw new Error('Impossible pendant une partie.');
+    if (player.id !== this.owner) throw new ApiError('hostOnly');
+    if (this.phase === 'playing') throw new ApiError('duringGame');
     this.applySettings(patch);
-    this.system('⚙️ Paramètres mis à jour.');
+    this.system('sysSettings');
     this.broadcastState();
   }
 
@@ -280,9 +289,9 @@ class Lobby {
         }
       }
       for (const p of this.players.values()) p.wins++;
-      this.system(`🎉 Grille réussie en ${(timeMs / 1000).toFixed(1)} s !`);
+      this.system('sysWin', { time: (timeMs / 1000).toFixed(1) });
     } else {
-      this.system(`💥 ${culprit ? culprit.name : 'Quelqu’un'} a touché une mine.`);
+      this.system('sysLoss', { name: culprit ? culprit.name : null });
     }
     this.phase = 'ended';
     this.culpritIndex = culpritIndex;
@@ -300,8 +309,8 @@ class Lobby {
     this.broadcastState();
   }
 
-  system(text) {
-    this.broadcast('chat', { system: true, text, ts: Date.now() });
+  system(key, params) {
+    this.broadcast('chat', { system: true, key, params, ts: Date.now() });
   }
 
   relayChat(player, text) {
@@ -366,7 +375,7 @@ function sendTo(ws, type, data) {
 function mustJoined(ws) {
   const lobby = ws._lobby;
   const player = lobby && lobby.playerByWs(ws);
-  if (!player) throw new Error('Vous n’êtes pas dans un lobby.');
+  if (!player) throw new ApiError('notInLobby');
   return { lobby, player };
 }
 
@@ -374,9 +383,9 @@ function handle(ws, msg) {
   switch (msg.type) {
     case 'create':
     case 'join': {
-      if (ws._lobby) throw new Error('Vous êtes déjà dans un lobby.');
+      if (ws._lobby) throw new ApiError('alreadyInLobby');
       if (msg.type === 'create' && lobbies.size >= MAX_LOBBIES) {
-        throw new Error('Serveur saturé, réessayez dans un instant.');
+        throw new ApiError('saturated');
       }
       let target;
       if (msg.type === 'create') {
@@ -385,12 +394,12 @@ function handle(ws, msg) {
       } else {
         const code = String(msg.code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, CODE_LEN);
         target = lobbies.get(code);
-        if (!target) throw new Error('Lobby introuvable. Vérifiez le code.');
+        if (!target) throw new ApiError('lobbyNotFound');
       }
       const player = target.addPlayer(ws, msg.name);
       ws._lobby = target;
       sendTo(ws, 'init', { youId: player.id, state: target.serialize() });
-      target.system(`👋 ${player.name} a rejoint le lobby.`);
+      target.system('sysJoined', { name: player.name });
       target.broadcastState();
       break;
     }
@@ -469,7 +478,9 @@ wss.on('connection', (ws) => {
     try {
       handle(ws, msg);
     } catch (err) {
-      sendTo(ws, 'error', { message: err.message });
+      sendTo(ws, 'error', err instanceof ApiError
+        ? { code: err.code, params: err.params }
+        : { code: 'unknown' });
     }
   });
   ws.on('close', () => {

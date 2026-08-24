@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b1020">
-<title>Démineur Multijoueur</title>
+<title data-i18n="appTitle">Démineur Multijoueur</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%20100%20100'%3E%3Ctext%20y='.9em'%20font-size='90'%3E💣%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="/css/style.css">
 </head>
@@ -13,30 +13,38 @@
 <section id="home">
   <div class="home-card">
     <div class="logo">💣</div>
-    <h1>Démineur <em>Multijoueur</em></h1>
-    <p class="tagline">Le jeu classique, à plusieurs sur la même grille en temps réel. Drapeaux colorés, curseurs partagés et discussion intégrée.</p>
-    <button id="btn-create" class="btn primary big">Créer un lobby</button>
+    <h1><span data-i18n="brandHome">Démineur</span> <em data-i18n="multiplayer">Multijoueur</em></h1>
+    <p class="tagline" data-i18n="tagline">Le jeu classique, à plusieurs sur la même grille en temps réel. Drapeaux colorés, curseurs partagés et discussion intégrée.</p>
+    <button id="btn-create" class="btn primary big" data-i18n="createLobby">Créer un lobby</button>
     <div class="join-row">
       <input id="input-code" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false">
-      <button id="btn-join" class="btn ghost">Rejoindre</button>
+      <button id="btn-join" class="btn ghost" data-i18n="join">Rejoindre</button>
     </div>
-    <p class="hint">Créez un lobby puis partagez le lien ou le code à vos amis.</p>
+    <p class="hint" data-i18n="hint">Créez un lobby puis partagez le lien ou le code à vos amis.</p>
+    <div class="lang-switch" role="group" aria-label="Language">
+      <button type="button" data-lang="fr">FR</button>
+      <button type="button" data-lang="en">EN</button>
+    </div>
   </div>
 </section>
 
 <section id="game" class="hidden">
   <header>
-    <div class="brand">💣 Démineur</div>
-    <div class="room-chip">Lobby <b id="room-code">·····</b>
-      <button id="btn-copy" class="mini" title="Copier le lien d’invitation">🔗 Copier le lien</button>
+    <div class="brand" data-i18n="brand">💣 Démineur</div>
+    <div class="room-chip"><span data-i18n="lobbyLabel">Lobby</span> <b id="room-code">·····</b>
+      <button id="btn-copy" class="mini" title="Copier le lien d’invitation" data-i18n-title="copyLinkTitle" data-i18n="copyLink">🔗 Copier le lien</button>
     </div>
-    <button id="btn-quit" class="mini danger">Quitter</button>
+    <div class="lang-switch" role="group" aria-label="Language">
+      <button type="button" data-lang="fr">FR</button>
+      <button type="button" data-lang="en">EN</button>
+    </div>
+    <button id="btn-quit" class="mini danger" data-i18n="quit">Quitter</button>
   </header>
 
   <main id="layout">
     <section id="board-wrap">
       <div id="statusbar">
-        <span id="phase-badge" class="badge waiting">En attente</span>
+        <span id="phase-badge" class="badge waiting" data-i18n="phaseWaiting">En attente</span>
         <span id="mines-left" class="chip">🚩 10</span>
         <span id="timer" class="chip">⏱ 00:00</span>
       </div>
@@ -49,34 +57,34 @@
 
     <aside id="side">
       <section class="panel">
-        <h2>Joueurs</h2>
+        <h2 data-i18n="players">Joueurs</h2>
         <ul id="players"></ul>
       </section>
 
       <section class="panel">
-        <h2>Paramètres du lobby</h2>
-        <label class="field">Difficulté
+        <h2 data-i18n="lobbySettings">Paramètres du lobby</h2>
+        <label class="field"><span data-i18n="difficulty">Difficulté</span>
           <select id="set-diff">
-            <option value="debutant">Débutant · 9×9 · 10 mines</option>
-            <option value="intermediaire">Intermédiaire · 16×16 · 40 mines</option>
-            <option value="expert">Expert · 30×16 · 99 mines</option>
-            <option value="personnalise">Personnalisée…</option>
+            <option value="debutant" data-i18n="diffDebutant">Débutant · 9×9 · 10 mines</option>
+            <option value="intermediaire" data-i18n="diffIntermediaire">Intermédiaire · 16×16 · 40 mines</option>
+            <option value="expert" data-i18n="diffExpert">Expert · 30×16 · 99 mines</option>
+            <option value="personnalise" data-i18n="diffCustom">Personnalisée…</option>
           </select>
         </label>
         <div id="row-custom" class="hidden">
-          <label>Largeur<input id="set-w" type="number" min="5" max="30"></label>
-          <label>Hauteur<input id="set-h" type="number" min="5" max="24"></label>
-          <label>Mines<input id="set-m" type="number" min="1" max="690"></label>
+          <label><span data-i18n="width">Largeur</span><input id="set-w" type="number" min="5" max="30"></label>
+          <label><span data-i18n="height">Hauteur</span><input id="set-h" type="number" min="5" max="24"></label>
+          <label><span data-i18n="mines">Mines</span><input id="set-m" type="number" min="1" max="690"></label>
         </div>
-        <button id="btn-settings" class="btn primary full">Appliquer et recommencer</button>
+        <button id="btn-settings" class="btn primary full" data-i18n="applySettings">Appliquer et recommencer</button>
         <p id="set-note" class="note"></p>
       </section>
 
       <section class="panel chat-panel">
-        <h2>Discussion</h2>
+        <h2 data-i18n="chat">Discussion</h2>
         <div id="chat-log"></div>
         <form id="chat-form" autocomplete="off">
-          <input id="chat-input" maxlength="300" placeholder="Écrire un message…">
+          <input id="chat-input" maxlength="300" placeholder="Écrire un message…" data-i18n-placeholder="chatPlaceholder">
           <button class="btn primary" type="submit">➤</button>
         </form>
       </section>
@@ -89,15 +97,16 @@
 
 <div id="modal" class="hidden">
   <div class="modal-card">
-    <h2 id="modal-title">Votre nom</h2>
+    <h2 id="modal-title" data-i18n="yourName">Votre nom</h2>
     <div class="modal-row">
-      <input id="modal-input" maxlength="16" placeholder="Pseudonyme">
-      <button id="modal-rand" class="mini" title="Nom aléatoire">🎲</button>
+      <input id="modal-input" maxlength="16" placeholder="Pseudonyme" data-i18n-placeholder="nicknamePlaceholder">
+      <button id="modal-rand" class="mini" title="Nom aléatoire" data-i18n-title="randomNameTitle">🎲</button>
     </div>
-    <button id="modal-ok" class="btn primary full">C’est parti !</button>
+    <button id="modal-ok" class="btn primary full" data-i18n="letsGo">C’est parti !</button>
   </div>
 </div>
 
+<script src="/js/i18n.js"></script>
 <script src="/js/client.js"></script>
 </body>
 </html>

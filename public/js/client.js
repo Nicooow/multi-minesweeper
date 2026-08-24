@@ -93,7 +93,7 @@
 
   function onLostConnection() {
     if (!wantGame) return;
-    toast('⚠️ Connexion perdue, reconnexion…');
+    toast(I18N.t('connLost'));
     clearTimeout(reconnectTimer);
     reconnectTimer = setTimeout(async () => {
       await connect();
@@ -121,16 +121,16 @@
         onRemoteCursor(msg);
         break;
       case 'error':
-        onError(msg.message);
+        onError(msg);
         break;
       default:
         break;
     }
   }
 
-  function onError(message) {
-    toast('⚠️ ' + message);
-    if (/introuvable|complet/i.test(message) && wantGame) resetToHome();
+  function onError(msg) {
+    toast('⚠️ ' + I18N.t('err_' + msg.code, msg.params));
+    if ((msg.code === 'lobbyNotFound' || msg.code === 'lobbyFull') && wantGame) resetToHome();
   }
 
   function applyState(st) {
@@ -172,7 +172,7 @@
     for (const [, entry] of cursorEls) entry.wrap.remove();
     cursorEls.clear();
     history.replaceState(null, '', '/');
-    document.title = 'Démineur Multijoueur';
+    document.title = I18N.t('appTitle');
   }
 
   function savedName() {
@@ -216,7 +216,7 @@
 
   ui.btnCreate.addEventListener('click', async () => {
     await connect();
-    askName('Créer un lobby', (name) => {
+    askName(I18N.t('createLobby'), (name) => {
       wantGame = true;
       session = { code: null, name };
       send({ type: 'create', name });
@@ -226,11 +226,11 @@
   ui.btnJoin.addEventListener('click', async () => {
     const code = ui.inputCode.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (code.length !== 5) {
-      toast('Le code du lobby contient 5 caractères.');
+      toast(I18N.t('codeLength'));
       return;
     }
     await connect();
-    askName('Rejoindre ' + code, (name) => {
+    askName(I18N.t('joinTitle', { code }), (name) => {
       wantGame = true;
       session = { code, name };
       send({ type: 'join', code, name });
@@ -256,9 +256,9 @@
     const url = `${location.origin}/?lobby=${state.code}`;
     try {
       await navigator.clipboard.writeText(url);
-      toast('🔗 Lien copié ! Partagez-le pour rejoindre le lobby.');
+      toast(I18N.t('linkCopied'));
     } catch {
-      window.prompt('Copiez ce lien :', url);
+      window.prompt(I18N.t('copyPrompt'), url);
     }
   });
 
@@ -436,7 +436,9 @@
     const line = document.createElement('div');
     if (m.system) {
       line.className = 'line sys';
-      line.textContent = m.text;
+      const params = Object.assign({}, m.params);
+      if (!params.name) params.name = I18N.t('someone');
+      line.textContent = m.key ? I18N.t(m.key, params) : m.text;
     } else {
       line.className = 'line';
       const b = document.createElement('b');
@@ -460,7 +462,7 @@
 
   function renderHeader() {
     ui.roomCode.textContent = state.code;
-    document.title = `${state.code} · Démineur Multijoueur`;
+    document.title = `${state.code} · ${I18N.t('appTitle')}`;
   }
 
   function renderPlayers() {
@@ -474,18 +476,18 @@
       li.appendChild(dot);
       const name = document.createElement('span');
       name.className = 'pname';
-      name.textContent = p.name + (p.id === myId ? ' (vous)' : '');
+      name.textContent = p.name + (p.id === myId ? ' ' + I18N.t('you') : '');
       li.appendChild(name);
       if (p.isOwner) {
         const crown = document.createElement('span');
         crown.className = 'crown';
-        crown.title = 'Hôte du lobby';
+        crown.title = I18N.t('hostTitle');
         crown.textContent = '👑';
         li.appendChild(crown);
       }
       const wins = document.createElement('span');
       wins.className = 'wins';
-      wins.title = 'Manches gagnées';
+      wins.title = I18N.t('winsTitle');
       wins.textContent = '🏆 ' + p.wins;
       li.appendChild(wins);
       ui.players.appendChild(li);
@@ -515,9 +517,9 @@
     const can = isOwner && !locked;
     [ui.selDiff, ui.inW, ui.inH, ui.inM, ui.btnSettings].forEach((el) => (el.disabled = !can));
     ui.setNote.textContent = !isOwner
-      ? "Seul l'hôte peut modifier les paramètres."
+      ? I18N.t('noteNotHost')
       : locked
-        ? 'Partie en cours — modifiable entre les manches.'
+        ? I18N.t('noteLocked')
         : '';
   }
 
@@ -544,7 +546,8 @@
     const flagN = state.flags.reduce((a, f) => a + (f ? 1 : 0), 0);
     ui.minesLeft.textContent = '🚩 ' + Math.max(0, state.settings.mines - flagN);
     ui.phaseBadge.textContent =
-      state.phase === 'waiting' ? 'En attente' : state.phase === 'playing' ? 'En jeu' : 'Terminé';
+      state.phase === 'waiting' ? I18N.t('phaseWaiting')
+        : state.phase === 'playing' ? I18N.t('phasePlaying') : I18N.t('phaseEnded');
     ui.phaseBadge.className = 'badge ' + state.phase;
     tick();
   }
@@ -557,7 +560,7 @@
     ui.timer.textContent = '⏱ ' + fmt(ms);
     if (state.phase === 'ended' && state.lastResult) {
       const remain = Math.max(0, state.lastResult.endsAt - Date.now());
-      ui.bannerSub.textContent = `Nouvelle grille dans ${Math.ceil(remain / 1000)} s…`;
+      ui.bannerSub.textContent = I18N.t('nextGrid', { sec: Math.ceil(remain / 1000) });
     }
   }
 
@@ -573,7 +576,17 @@
     ui.banner.classList.toggle('win', r.win);
     ui.banner.classList.toggle('lose', !r.win);
     ui.bannerTitle.textContent = r.win
-      ? `🎉 Grille réussie en ${(r.timeMs / 1000).toFixed(1)} s !`
-      : `💥 ${r.culpritName || 'Quelqu’un'} a touché une mine…`;
+      ? I18N.t('bannerWin', { time: (r.timeMs / 1000).toFixed(1) })
+      : I18N.t('bannerLose', { name: r.culpritName || I18N.t('someone') });
   }
+
+  // Re-render des textes dynamiques quand la langue change.
+  window.addEventListener('langchange', () => {
+    if (!state) return;
+    renderHeader();
+    renderPlayers();
+    renderStatus();
+    renderSettingsPanel();
+    renderBanner();
+  });
 })();

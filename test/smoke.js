@@ -79,7 +79,10 @@ async function main() {
   const bobId = bobInit.youId;
   await bob.wait('sync', (m) => m.state.players.length === 2);
   assert.notStrictEqual(aliceId, bobId);
-  console.log('✓ Bob a rejoint (2 joueurs)');
+  const joined = await alice.wait('chat', (m) => m.system
+    && m.key === 'sysJoined' && m.params.name === 'Bob');
+  assert.ok(joined);
+  console.log('✓ Bob a rejoint (2 joueurs, message système à clé)');
 
   alice.send({ type: 'chat', text: 'salut !' });
   const chat = await bob.wait('chat', (m) => m.text === 'salut !');
