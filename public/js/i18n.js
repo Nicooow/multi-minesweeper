@@ -14,6 +14,12 @@
       hint: 'Créez un lobby puis partagez le lien ou le code à vos amis.',
       joinTitle: 'Rejoindre {code}',
 
+      // Liste des salons
+      openLobbies: 'Salons ouverts',
+      noLobbies: 'Aucun salon ouvert pour le moment.',
+      refreshTitle: 'Rafraîchir la liste',
+      minesWord: 'mines',
+
       // En-tête
       brand: '💣 Démineur',
       lobbyLabel: 'Lobby',
@@ -47,6 +53,13 @@
       nicknamePlaceholder: 'Pseudonyme',
       randomNameTitle: 'Nom aléatoire',
       letsGo: 'C’est parti !',
+      cancel: 'Annuler',
+      passwordOptional: 'Mot de passe (optionnel)',
+      passwordRequiredLabel: 'Mot de passe requis',
+      passwordPlaceholder: 'Mot de passe',
+
+      // Salon protégé
+      lockTitle: 'Salon protégé par mot de passe',
 
       // Dynamique
       you: '(vous)',
@@ -71,6 +84,8 @@
       err_alreadyInLobby: 'Vous êtes déjà dans un lobby.',
       err_hostOnly: "Seul l'hôte peut modifier les paramètres.",
       err_duringGame: 'Impossible pendant une partie.',
+      err_passwordRequired: 'Ce salon est protégé par un mot de passe.',
+      err_wrongPassword: 'Mot de passe incorrect.',
       err_unknown: 'Une erreur est survenue.',
 
       // Messages système (codes)
@@ -92,6 +107,12 @@
       join: 'Join',
       hint: 'Create a lobby then share the link or code with your friends.',
       joinTitle: 'Join {code}',
+
+      // Lobby list
+      openLobbies: 'Open lobbies',
+      noLobbies: 'No open lobbies right now.',
+      refreshTitle: 'Refresh the list',
+      minesWord: 'mines',
 
       // Header
       brand: '💣 Minesweeper',
@@ -126,6 +147,13 @@
       nicknamePlaceholder: 'Nickname',
       randomNameTitle: 'Random name',
       letsGo: 'Let’s go!',
+      cancel: 'Cancel',
+      passwordOptional: 'Password (optional)',
+      passwordRequiredLabel: 'Password required',
+      passwordPlaceholder: 'Password',
+
+      // Protected lobby
+      lockTitle: 'Password-protected lobby',
 
       // Dynamic
       you: '(you)',
@@ -150,6 +178,8 @@
       err_alreadyInLobby: 'You are already in a lobby.',
       err_hostOnly: 'Only the host can change the settings.',
       err_duringGame: 'Not allowed during a game.',
+      err_passwordRequired: 'This lobby is protected by a password.',
+      err_wrongPassword: 'Wrong password.',
       err_unknown: 'Something went wrong.',
 
       // System messages (codes)

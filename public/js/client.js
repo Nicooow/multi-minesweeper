@@ -10,6 +10,7 @@
     inputCode: $('#input-code'),
     btnJoin: $('#btn-join'),
     roomCode: $('#room-code'),
+    roomLock: $('#room-lock'),
     btnCopy: $('#btn-copy'),
     btnQuit: $('#btn-quit'),
     board: $('#board'),
@@ -33,10 +34,18 @@
     chatInput: $('#chat-input'),
     cursors: $('#cursors'),
     toast: $('#toast'),
+    lobbyList: $('#lobby-list'),
+    lobbyEmpty: $('#lobby-empty'),
+    btnRefresh: $('#btn-refresh'),
     modal: $('#modal'),
     modalTitle: $('#modal-title'),
+    modalNameRow: $('#modal-name-row'),
     modalInput: $('#modal-input'),
+    modalPassRow: $('#modal-pass-row'),
+    modalPassLabel: $('#modal-pass-label'),
+    modalPassword: $('#modal-password'),
     modalOk: $('#modal-ok'),
+    modalCancel: $('#modal-cancel'),
     modalRand: $('#modal-rand'),
   };
 
@@ -98,8 +107,10 @@
     reconnectTimer = setTimeout(async () => {
       await connect();
       if (session && wantGame) {
-        if (session.code) send({ type: 'join', code: session.code, name: session.name });
-        else send({ type: 'create', name: session.name });
+        if (session.code) send({ type: 'join', code: session.code, name: session.name, password: session.password });
+        else send({ type: 'create', name: session.name, password: session.password });
+      } else {
+        requestLobbyList();
       }
     }, 1500);
   }
@@ -120,6 +131,9 @@
       case 'cursor':
         onRemoteCursor(msg);
         break;
+      case 'lobbyList':
+        renderLobbyList(msg.lobbies || []);
+        break;
       case 'error':
         onError(msg);
         break;
@@ -131,6 +145,20 @@
   function onError(msg) {
     toast('⚠️ ' + I18N.t('err_' + msg.code, msg.params));
     if ((msg.code === 'lobbyNotFound' || msg.code === 'lobbyFull') && wantGame) resetToHome();
+    // Salon protégé : (re)demander le mot de passe, nom présaisi.
+    if ((msg.code === 'passwordRequired' || msg.code === 'wrongPassword')
+      && wantGame && session && session.code) {
+      askModal({
+        title: I18N.t('joinTitle', { code: session.code }),
+        withName: true,
+        name: session.name,
+        passMode: 'required',
+        onSubmit: (name, password) => {
+          session = { code: session.code, name, password };
+          send({ type: 'join', code: session.code, name, password });
+        },
+      });
+    }
   }
 
   function applyState(st) {
@@ -173,6 +201,7 @@
     cursorEls.clear();
     history.replaceState(null, '', '/');
     document.title = I18N.t('appTitle');
+    requestLobbyList();
   }
 
   function savedName() {
@@ -190,51 +219,81 @@
   }
 
   let askCb = null;
-  function askName(title, cb) {
-    ui.modalTitle.textContent = title;
-    ui.modalInput.value = savedName() || randomName();
+  // opts : { title, withName, name, passMode } — passMode : false | 'optional' | 'required'
+  function askModal(opts) {
+    ui.modalTitle.textContent = opts.title;
+    ui.modalNameRow.classList.toggle('hidden', !opts.withName);
+    if (opts.withName) ui.modalInput.value = opts.name || savedName() || randomName();
+    const passOn = !!opts.passMode;
+    ui.modalPassRow.classList.toggle('hidden', !passOn);
+    if (passOn) {
+      ui.modalPassLabel.textContent =
+        I18N.t(opts.passMode === 'required' ? 'passwordRequiredLabel' : 'passwordOptional');
+      ui.modalPassword.value = '';
+    }
     ui.modal.classList.remove('hidden');
-    setTimeout(() => ui.modalInput.focus(), 30);
-    askCb = cb;
+    setTimeout(() => (opts.withName ? ui.modalInput : ui.modalPassword).focus(), 30);
+    askCb = opts.onSubmit;
   }
 
   function confirmModal() {
     let name = ui.modalInput.value.trim().slice(0, 16);
     if (!name) name = randomName();
     saveName(name);
+    const password = ui.modalPassword.value;
     ui.modal.classList.add('hidden');
     const cb = askCb;
     askCb = null;
-    if (cb) cb(name);
+    if (cb) cb(name, password);
   }
 
   ui.modalOk.addEventListener('click', confirmModal);
-  ui.modalRand.addEventListener('click', () => { ui.modalInput.value = randomName(); });
-  ui.modalInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); confirmModal(); }
+  ui.modalCancel.addEventListener('click', () => {
+    ui.modal.classList.add('hidden');
+    askCb = null;
+    resetToHome();
   });
+  ui.modalRand.addEventListener('click', () => { ui.modalInput.value = randomName(); });
+  [ui.modalInput, ui.modalPassword].forEach((el) =>
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); confirmModal(); }
+    }));
 
   ui.btnCreate.addEventListener('click', async () => {
     await connect();
-    askName(I18N.t('createLobby'), (name) => {
-      wantGame = true;
-      session = { code: null, name };
-      send({ type: 'create', name });
+    askModal({
+      title: I18N.t('createLobby'),
+      withName: true,
+      passMode: 'optional',
+      onSubmit: (name, password) => {
+        wantGame = true;
+        session = { code: null, name, password };
+        send({ type: 'create', name, password });
+      },
     });
   });
 
-  ui.btnJoin.addEventListener('click', async () => {
+  async function startJoin(code) {
+    await connect();
+    askModal({
+      title: I18N.t('joinTitle', { code }),
+      withName: true,
+      passMode: false,
+      onSubmit: (name) => {
+        wantGame = true;
+        session = { code, name };
+        send({ type: 'join', code, name });
+      },
+    });
+  }
+
+  ui.btnJoin.addEventListener('click', () => {
     const code = ui.inputCode.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (code.length !== 5) {
       toast(I18N.t('codeLength'));
       return;
     }
-    await connect();
-    askName(I18N.t('joinTitle', { code }), (name) => {
-      wantGame = true;
-      session = { code, name };
-      send({ type: 'join', code, name });
-    });
+    startJoin(code);
   });
 
   ui.inputCode.addEventListener('keydown', (e) => {
@@ -245,6 +304,64 @@
   if (lobbyParam) {
     ui.inputCode.value = lobbyParam.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
   }
+
+  // ---- Liste publique des salons (accueil) ----
+
+  let lastLobbies = null;
+  function settingsLabel(s) {
+    const preset = { debutant: 'diffDebutant', intermediaire: 'diffIntermediaire', expert: 'diffExpert' }[s.difficulty];
+    return preset
+      ? I18N.t(preset)
+      : `${s.width}×${s.height} · ${s.mines} ${I18N.t('minesWord')}`;
+  }
+
+  function requestLobbyList() {
+    if (!wantGame && ws && ws.readyState === WebSocket.OPEN) send({ type: 'list' });
+  }
+
+  function renderLobbyList(list) {
+    lastLobbies = list;
+    ui.lobbyList.innerHTML = '';
+    ui.lobbyEmpty.classList.toggle('hidden', list.length > 0);
+    for (const L of list) {
+      const full = L.playerCount >= L.maxPlayers;
+      const row = document.createElement('div');
+      row.className = 'lobby-row' + (full ? ' full' : '');
+      if (L.hasPassword) {
+        const lock = document.createElement('span');
+        lock.className = 'lock';
+        lock.title = I18N.t('lockTitle');
+        lock.textContent = '🔒';
+        row.appendChild(lock);
+      }
+      const codeEl = document.createElement('b');
+      codeEl.className = 'code';
+      codeEl.textContent = L.code;
+      row.appendChild(codeEl);
+      const cnt = document.createElement('span');
+      cnt.className = 'cnt';
+      cnt.textContent = `👥 ${L.playerCount}/${L.maxPlayers}`;
+      row.appendChild(cnt);
+      const cfg = document.createElement('span');
+      cfg.className = 'cfg';
+      cfg.title = settingsLabel(L.settings);
+      cfg.textContent = settingsLabel(L.settings);
+      row.appendChild(cfg);
+      const btn = document.createElement('button');
+      btn.className = 'mini';
+      btn.disabled = full;
+      btn.textContent = I18N.t('join');
+      btn.addEventListener('click', () => startJoin(L.code));
+      row.appendChild(btn);
+      ui.lobbyList.appendChild(row);
+    }
+  }
+
+  ui.btnRefresh.addEventListener('click', requestLobbyList);
+  setInterval(requestLobbyList, 4000);
+
+  // Connexion dès l'accueil pour alimenter la liste des salons.
+  connect().then(requestLobbyList);
 
   ui.btnQuit.addEventListener('click', () => {
     send({ type: 'leave' });
@@ -462,6 +579,7 @@
 
   function renderHeader() {
     ui.roomCode.textContent = state.code;
+    ui.roomLock.classList.toggle('hidden', !state.hasPassword);
     document.title = `${state.code} · ${I18N.t('appTitle')}`;
   }
 
@@ -588,5 +706,6 @@
     renderStatus();
     renderSettingsPanel();
     renderBanner();
+    if (lastLobbies) renderLobbyList(lastLobbies);
   });
 })();

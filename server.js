@@ -157,6 +157,18 @@ class Lobby {
     return !!this.passwordHash;
   }
 
+  // Entrée pour la liste publique des salons : jamais le mot de passe lui-même.
+  listEntry() {
+    return {
+      code: this.code,
+      playerCount: this.players.size,
+      maxPlayers: MAX_PLAYERS,
+      hasPassword: this.hasPassword,
+      phase: this.phase,
+      settings: this.settings,
+    };
+  }
+
   addPlayer(ws, rawName) {
     if (this.players.size >= MAX_PLAYERS) throw new ApiError('lobbyFull');
     const used = new Set([...this.players.values()].map((p) => p.color));
@@ -411,6 +423,20 @@ function mustJoined(ws) {
   return { lobby, player };
 }
 
+function publicLobbies() {
+  const entries = [];
+  for (const lobby of lobbies.values()) {
+    if (lobby.players.size > 0) entries.push(lobby.listEntry());
+  }
+  // Complet en dernier, puis les plus peuplés d'abord.
+  entries.sort((a, b) => {
+    const fa = a.playerCount >= a.maxPlayers ? 1 : 0;
+    const fb = b.playerCount >= b.maxPlayers ? 1 : 0;
+    return fa - fb || b.playerCount - a.playerCount;
+  });
+  return entries;
+}
+
 function handle(ws, msg) {
   switch (msg.type) {
     case 'create':
@@ -438,6 +464,10 @@ function handle(ws, msg) {
       sendTo(ws, 'init', { youId: player.id, state: target.serialize() });
       target.system('sysJoined', { name: player.name });
       target.broadcastState();
+      break;
+    }
+    case 'list': {
+      sendTo(ws, 'lobbyList', { lobbies: publicLobbies() });
       break;
     }
     case 'reveal': {

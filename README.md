@@ -13,7 +13,10 @@ flags, shared live cursors and an integrated chat.
 - **Integrated chat** — talk with your teammates, plus system messages
   (joins, leaves, results).
 - **Lobbies** — 5-character room codes, invite links (`/?lobby=CODE`), up to
-  8 players per lobby.
+  8 players per lobby, optional **password protection** (🔒 shown next to the
+  room code).
+- **Open lobby list** — the home screen shows every active lobby with its player
+  count and settings (auto-refreshed); join any of them in one click.
 - **Difficulty presets** — Beginner 9×9 · 10 mines, Intermediate 16×16 · 40,
   Expert 30×16 · 99, or fully custom (5–30 × 5–24). Settings are changeable by the
   host between rounds.
@@ -94,7 +97,7 @@ npm test
 - **Stack**: Node.js, Express (static hosting), `ws` (WebSockets), vanilla JS on
   the front end — no build step.
 - **Protocol**: JSON messages over a single `/ws` endpoint (`create`, `join`,
-  `reveal`, `flag`, `chord`, `settings`, `chat`, `cursor`, …); the server pushes
+  `list`, `reveal`, `flag`, `chord`, `settings`, `chat`, `cursor`, …); the server pushes
   full state snapshots (`init`/`sync`) after every action. Server-originated
   strings (errors, system chat) travel as translation codes and are rendered in
   each client's own language, so players with different languages share the same
@@ -105,6 +108,10 @@ npm test
 - **Theming**: all colors are CSS custom properties; a tiny inline script sets
   `data-theme` on `<html>` before first paint (no flash), defaulting to the
   system preference, overridable via the ☀️/🌙 button (`localStorage`).
+- **Passwords**: lobby passwords are never stored in clear — only a salted
+  SHA-256 hash lives in memory, compared in constant time on join. The shared
+  state only exposes a `hasPassword` flag; join attempts without/with a bad
+  password get distinct error codes (`passwordRequired` / `wrongPassword`).
 - **State** lives in memory (lobbies map): no database. Empty lobbies are garbage
   collected after ~2 minutes; dead sockets are reaped with a ping/pong heartbeat.
 - **Board scaling**: the cell size adapts so the whole grid fits the viewport,

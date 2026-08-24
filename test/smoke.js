@@ -68,13 +68,22 @@ async function main() {
   const bob = makeClient('bob');
   await Promise.all([alice.opened, bob.opened]);
 
-  alice.send({ type: 'create', name: 'Alice' });
+  alice.send({ type: 'create', name: 'Alice', password: 's3cret' });
   const init = await alice.wait('init');
   const code = init.state.code;
   const aliceId = init.youId;
-  console.log('✓ lobby créé :', code);
+  assert.strictEqual(init.state.hasPassword, true);
+  console.log('✓ lobby créé avec mot de passe :', code);
 
   bob.send({ type: 'join', code, name: 'Bob' });
+  await bob.wait('error', (m) => m.code === 'passwordRequired');
+  console.log('✓ accès refusé sans mot de passe');
+
+  bob.send({ type: 'join', code, name: 'Bob', password: 'mauvais' });
+  await bob.wait('error', (m) => m.code === 'wrongPassword');
+  console.log('✓ accès refusé avec un mauvais mot de passe');
+
+  bob.send({ type: 'join', code, name: 'Bob', password: 's3cret' });
   const bobInit = await bob.wait('init');
   const bobId = bobInit.youId;
   await bob.wait('sync', (m) => m.state.players.length === 2);
@@ -83,6 +92,18 @@ async function main() {
     && m.key === 'sysJoined' && m.params.name === 'Bob');
   assert.ok(joined);
   console.log('✓ Bob a rejoint (2 joueurs, message système à clé)');
+
+  const watcher = makeClient('watcher');
+  await watcher.opened;
+  watcher.send({ type: 'list' });
+  const wl = await watcher.wait('lobbyList', (m) => m.lobbies.some((l) => l.code === code));
+  const entry = wl.lobbies.find((l) => l.code === code);
+  assert.strictEqual(entry.playerCount, 2);
+  assert.strictEqual(entry.maxPlayers, 8);
+  assert.strictEqual(entry.hasPassword, true);
+  assert.strictEqual(entry.settings.width, 9);
+  assert.strictEqual(entry.phase, 'waiting');
+  console.log('✓ liste publique des salons visible depuis l\'accueil');
 
   alice.send({ type: 'chat', text: 'salut !' });
   const chat = await bob.wait('chat', (m) => m.text === 'salut !');
@@ -141,7 +162,7 @@ async function main() {
   assert.strictEqual(afterEnd.state.nums, null);
   console.log('✓ nouvelle grille générée automatiquement');
 
-  await Promise.all([alice.close(), bob.close()]);
+  await Promise.all([alice.close(), bob.close(), watcher.close()]);
   await delay(120);
   server.close();
   console.log('\nTous les tests sont passés ✔');

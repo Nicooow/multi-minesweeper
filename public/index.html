@@ -40,12 +40,21 @@
       <button type="button" class="mini" data-theme-toggle data-i18n-title="themeToggle" title="Basculer thème clair/sombre">☀️</button>
     </div>
   </div>
+
+  <section class="home-lobbies">
+    <div class="lobbies-head">
+      <h2 data-i18n="openLobbies">Salons ouverts</h2>
+      <button id="btn-refresh" class="mini" data-i18n-title="refreshTitle" title="Rafraîchir la liste">↻</button>
+    </div>
+    <div id="lobby-list"></div>
+    <p id="lobby-empty" class="lobby-empty hidden" data-i18n="noLobbies">Aucun salon ouvert pour le moment.</p>
+  </section>
 </section>
 
 <section id="game" class="hidden">
   <header>
     <div class="brand" data-i18n="brand">💣 Démineur</div>
-    <div class="room-chip"><span data-i18n="lobbyLabel">Lobby</span> <b id="room-code">·····</b>
+    <div class="room-chip"><span data-i18n="lobbyLabel">Lobby</span> <b id="room-code">·····</b><span id="room-lock" class="lock hidden" data-i18n-title="lockTitle" title="Salon protégé par mot de passe">🔒</span>
       <button id="btn-copy" class="mini" title="Copier le lien d’invitation" data-i18n-title="copyLinkTitle" data-i18n="copyLink">🔗 Copier le lien</button>
     </div>
     <div class="lang-switch" role="group" aria-label="Language">
@@ -113,11 +122,16 @@
 <div id="modal" class="hidden">
   <div class="modal-card">
     <h2 id="modal-title" data-i18n="yourName">Votre nom</h2>
-    <div class="modal-row">
+    <div class="modal-row" id="modal-name-row">
       <input id="modal-input" maxlength="16" placeholder="Pseudonyme" data-i18n-placeholder="nicknamePlaceholder">
       <button id="modal-rand" class="mini" title="Nom aléatoire" data-i18n-title="randomNameTitle">🎲</button>
     </div>
+    <label class="modal-pass hidden" id="modal-pass-row">
+      <span id="modal-pass-label"></span>
+      <input id="modal-password" type="password" maxlength="32" autocomplete="off" placeholder="Mot de passe" data-i18n-placeholder="passwordPlaceholder">
+    </label>
     <button id="modal-ok" class="btn primary full" data-i18n="letsGo">C’est parti !</button>
+    <button id="modal-cancel" class="btn ghost full" data-i18n="cancel">Annuler</button>
   </div>
 </div>
 
