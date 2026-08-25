@@ -49,12 +49,12 @@
     modalRand: $('#modal-rand'),
   };
 
-  let ws = null;
+  let socket = null;
   let myId = null;
   let state = null;
   let wantGame = false;
   let session = null;
-  let reconnectTimer = null;
+  let everConnected = false;
   const pendingOpen = [];
 
   const GAP = 2;
@@ -64,8 +64,8 @@
   const cursorEls = new Map();
   let lastCursorSent = 0;
 
-  function send(obj) {
-    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+  function send(event, data) {
+    if (socket && socket.connected) socket.emit(event, data || {});
   }
 
   let toastTimer = null;
@@ -78,41 +78,39 @@
 
   function connect() {
     return new Promise((resolve) => {
-      if (ws && ws.readyState === WebSocket.OPEN) return resolve();
-      if (ws && ws.readyState === WebSocket.CONNECTING) {
-        pendingOpen.push(resolve);
-        return;
+      if (!socket) {
+        // Socket.IO négocie en HTTP long-polling puis bascule en WebSocket
+        // quand c'est possible ; si le WebSocket est bloqué (VPN…), le
+        // long-polling reste utilisé, sans configuration côté client.
+        socket = io();
+        socket.on('connect', () => {
+          const reconnected = everConnected;
+          everConnected = true;
+          pendingOpen.splice(0).forEach((fn) => fn());
+          if (reconnected) onReconnected();
+        });
+        socket.on('disconnect', () => {
+          if (wantGame) toast(I18N.t('connLost'));
+        });
+        // Les événements serveur portent le nom du message : on reconstruit
+        // l'enveloppe { type, ... } pour la table de dispatch existante.
+        socket.onAny((event, data) =>
+          handleMessage(Object.assign({ type: event }, data)));
       }
-      ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-      ws.onopen = () => {
-        pendingOpen.splice(0).forEach((fn) => fn());
-        resolve();
-      };
-      ws.onmessage = (e) => {
-        let msg;
-        try { msg = JSON.parse(e.data); } catch { return; }
-        handleMessage(msg);
-      };
-      ws.onclose = () => {
-        pendingOpen.splice(0).forEach((fn) => fn());
-        onLostConnection();
-      };
+      if (socket.connected) resolve();
+      else pendingOpen.push(resolve);
     });
   }
 
-  function onLostConnection() {
-    if (!wantGame) return;
-    toast(I18N.t('connLost'));
-    clearTimeout(reconnectTimer);
-    reconnectTimer = setTimeout(async () => {
-      await connect();
-      if (session && wantGame) {
-        if (session.code) send({ type: 'join', code: session.code, name: session.name, password: session.password });
-        else send({ type: 'create', name: session.name, password: session.password });
-      } else {
-        requestLobbyList();
-      }
-    }, 1500);
+  // Après une coupure réseau : Socket.IO a déjà reconnecté, il faut
+  // réintégrer le lobby (ou rafraîchir la liste des salons).
+  function onReconnected() {
+    if (wantGame && session) {
+      if (session.code) send('join', { code: session.code, name: session.name, password: session.password });
+      else send('create', { name: session.name, password: session.password });
+    } else {
+      requestLobbyList();
+    }
   }
 
   function handleMessage(msg) {
@@ -155,7 +153,7 @@
         passMode: 'required',
         onSubmit: (name, password) => {
           session = { code: session.code, name, password };
-          send({ type: 'join', code: session.code, name, password });
+          send('join', { code: session.code, name, password });
         },
       });
     }
@@ -189,7 +187,6 @@
     session = null;
     state = null;
     myId = null;
-    clearTimeout(reconnectTimer);
     ui.game.classList.add('hidden');
     ui.home.classList.remove('hidden');
     document.body.classList.remove('in-game');
@@ -268,7 +265,7 @@
       onSubmit: (name, password) => {
         wantGame = true;
         session = { code: null, name, password };
-        send({ type: 'create', name, password });
+        send('create', { name, password });
       },
     });
   });
@@ -282,7 +279,7 @@
       onSubmit: (name) => {
         wantGame = true;
         session = { code, name };
-        send({ type: 'join', code, name });
+        send('join', { code, name });
       },
     });
   }
@@ -316,7 +313,7 @@
   }
 
   function requestLobbyList() {
-    if (!wantGame && ws && ws.readyState === WebSocket.OPEN) send({ type: 'list' });
+    if (!wantGame && socket && socket.connected) send('list');
   }
 
   function renderLobbyList(list) {
@@ -364,7 +361,7 @@
   connect().then(requestLobbyList);
 
   ui.btnQuit.addEventListener('click', () => {
-    send({ type: 'leave' });
+    send('leave');
     resetToHome();
   });
 
@@ -468,9 +465,9 @@
     const i = +cell.dataset.i;
     const c = state.cells[i];
     if (c === 0) {
-      send({ type: 'reveal', index: i });
+      send('reveal', { index: i });
     } else if (c === 1 && state.nums && state.nums[i] > 0) {
-      send({ type: 'chord', index: i });
+      send('chord', { index: i });
     }
   });
 
@@ -478,7 +475,7 @@
     e.preventDefault();
     const cell = e.target.closest('.cell');
     if (!cell || !state || state.phase === 'ended') return;
-    send({ type: 'flag', index: +cell.dataset.i });
+    send('flag', { index: +cell.dataset.i });
   });
 
   ui.board.addEventListener('auxclick', (e) => {
@@ -486,7 +483,7 @@
     e.preventDefault();
     const cell = e.target.closest('.cell');
     if (cell && state && state.phase !== 'ended' && state.cells[+cell.dataset.i] === 1) {
-      send({ type: 'chord', index: +cell.dataset.i });
+      send('chord', { index: +cell.dataset.i });
     }
   });
 
@@ -497,7 +494,7 @@
     lpTimer = setTimeout(() => {
       suppressClickUntil = Date.now() + 700;
       if (navigator.vibrate) navigator.vibrate(25);
-      if (state && state.phase !== 'ended') send({ type: 'flag', index: +cell.dataset.i });
+      if (state && state.phase !== 'ended') send('flag', { index: +cell.dataset.i });
     }, 420);
   }, { passive: true });
 
@@ -510,7 +507,7 @@
     const now = performance.now();
     if (now - lastCursorSent < 60) return;
     lastCursorSent = now;
-    send({ type: 'cursor', x, y });
+    send('cursor', { x, y });
   }
 
   window.addEventListener('mousemove', (e) =>
@@ -573,7 +570,7 @@
     e.preventDefault();
     const text = ui.chatInput.value.trim().slice(0, 300);
     if (!text) return;
-    send({ type: 'chat', text });
+    send('chat', { text });
     ui.chatInput.value = '';
   });
 
@@ -646,8 +643,7 @@
   });
 
   ui.btnSettings.addEventListener('click', () => {
-    send({
-      type: 'settings',
+    send('settings', {
       difficulty: ui.selDiff.value,
       width: +ui.inW.value || 9,
       height: +ui.inH.value || 9,

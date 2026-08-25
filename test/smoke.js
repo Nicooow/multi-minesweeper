@@ -1,18 +1,22 @@
 'use strict';
 
 const assert = require('assert');
-const WebSocket = require('ws');
+const { io } = require('socket.io-client');
 const { start, server } = require('../server.js');
 
 const PORT = 3107;
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function makeClient(label) {
-  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+// opts.transports permet d'épingler un client sur le long-polling pour
+// vérifier le repli quand le WebSocket est indisponible.
+function makeClient(label, opts = {}) {
+  const socket = io(`http://127.0.0.1:${PORT}`, opts);
   const seen = [];
   const waiters = [];
-  ws.on('message', (data) => {
-    const msg = JSON.parse(data);
+  // Les événements Socket.IO portent le type du message : on reconstruit
+  // l'enveloppe { type, ... } utilisée par les assertions.
+  socket.onAny((event, data) => {
+    const msg = Object.assign({ type: event }, data);
     seen.push(msg);
     for (let i = waiters.length - 1; i >= 0; i--) {
       const w = waiters[i];
@@ -24,14 +28,17 @@ function makeClient(label) {
     }
   });
   return {
-    ws,
+    socket,
     seen,
     label,
     opened: new Promise((res, rej) => {
-      ws.on('open', res);
-      ws.on('error', rej);
+      socket.on('connect', res);
+      socket.on('connect_error', rej);
     }),
-    send: (o) => ws.send(JSON.stringify(o)),
+    send: (o) => {
+      const { type, ...data } = o;
+      socket.emit(type, data);
+    },
     wait(types, pred, ms = 5000) {
       const typeArr = Array.isArray(types) ? types : [types];
       return new Promise((resolve, reject) => {
@@ -55,8 +62,9 @@ function makeClient(label) {
       return null;
     },
     close: () => new Promise((r) => {
-      ws.on('close', r);
-      try { ws.close(); } catch { r(); }
+      if (!socket.connected) return r();
+      socket.on('disconnect', r);
+      socket.disconnect();
     }),
   };
 }
@@ -93,7 +101,8 @@ async function main() {
   assert.ok(joined);
   console.log('✓ Bob a rejoint (2 joueurs, message système à clé)');
 
-  const watcher = makeClient('watcher');
+  // Client resté en long-polling pur : prouve que le repli fonctionne.
+  const watcher = makeClient('watcher', { transports: ['polling'] });
   await watcher.opened;
   watcher.send({ type: 'list' });
   const wl = await watcher.wait('lobbyList', (m) => m.lobbies.some((l) => l.code === code));

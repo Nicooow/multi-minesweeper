@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const os = require('os');
 const path = require('path');
 const express = require('express');
-const { WebSocketServer } = require('ws');
+const { Server } = require('socket.io');
 
 const DEFAULT_PORT = 3000;
 const CODE_LEN = 5;
@@ -30,7 +30,9 @@ const app = express();
 app.use(express.static(path.join(__dirname, 'public')));
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws' });
+// Socket.IO sur le même serveur HTTP : le client tente le WebSocket puis
+// bascule automatiquement en long-polling HTTP s'il est bloqué (VPN, proxy…).
+const io = new Server(server);
 
 const lobbies = new Map();
 
@@ -169,7 +171,7 @@ class Lobby {
     };
   }
 
-  addPlayer(ws, rawName) {
+  addPlayer(socket, rawName) {
     if (this.players.size >= MAX_PLAYERS) throw new ApiError('lobbyFull');
     const used = new Set([...this.players.values()].map((p) => p.color));
     const free = COLORS.filter((c) => !used.has(c));
@@ -181,15 +183,15 @@ class Lobby {
       wins: 0,
     };
     this.players.set(player.id, player);
-    this.socks.set(ws, player);
+    this.socks.set(socket, player);
     if (!this.owner) this.owner = player.id;
     return player;
   }
 
-  removePlayer(ws) {
-    const player = this.socks.get(ws);
+  removePlayer(socket) {
+    const player = this.socks.get(socket);
     if (!player) return;
-    this.socks.delete(ws);
+    this.socks.delete(socket);
     this.players.delete(player.id);
     if (this.owner === player.id) {
       this.owner = this.players.keys().next().value ?? null;
@@ -202,8 +204,8 @@ class Lobby {
     }
   }
 
-  playerByWs(ws) {
-    return this.socks.get(ws);
+  playerBySocket(socket) {
+    return this.socks.get(socket);
   }
 
   changeSettings(player, patch) {
@@ -391,34 +393,24 @@ class Lobby {
   }
 
   broadcastState() {
-    const raw = JSON.stringify({ type: 'sync', state: this.serialize() });
-    for (const ws of this.socks.keys()) {
-      if (ws.readyState === ws.OPEN) ws.send(raw);
-    }
+    const state = this.serialize();
+    for (const socket of this.socks.keys()) socket.emit('sync', { state });
   }
 
   broadcast(type, data) {
-    const raw = JSON.stringify({ type, ...data });
-    for (const ws of this.socks.keys()) {
-      if (ws.readyState === ws.OPEN) ws.send(raw);
-    }
+    for (const socket of this.socks.keys()) socket.emit(type, data);
   }
 
-  broadcastExcept(senderWs, type, data) {
-    const raw = JSON.stringify({ type, ...data });
-    for (const [ws] of this.socks) {
-      if (ws !== senderWs && ws.readyState === ws.OPEN) ws.send(raw);
+  broadcastExcept(senderSocket, type, data) {
+    for (const [socket] of this.socks) {
+      if (socket !== senderSocket) socket.emit(type, data);
     }
   }
 }
 
-function sendTo(ws, type, data) {
-  if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type, ...data }));
-}
-
-function mustJoined(ws) {
-  const lobby = ws._lobby;
-  const player = lobby && lobby.playerByWs(ws);
+function mustJoined(socket) {
+  const lobby = socket.data.lobby;
+  const player = lobby && lobby.playerBySocket(socket);
   if (!player) throw new ApiError('notInLobby');
   return { lobby, player };
 }
@@ -437,16 +429,22 @@ function publicLobbies() {
   return entries;
 }
 
-function handle(ws, msg) {
-  switch (msg.type) {
+// Événements émis par les clients, tous routés vers handle().
+const CLIENT_EVENTS = [
+  'create', 'join', 'list', 'reveal', 'flag', 'chord', 'settings', 'chat',
+  'cursor', 'rename', 'leave',
+];
+
+function handle(socket, type, msg) {
+  switch (type) {
     case 'create':
     case 'join': {
-      if (ws._lobby) throw new ApiError('alreadyInLobby');
-      if (msg.type === 'create' && lobbies.size >= MAX_LOBBIES) {
+      if (socket.data.lobby) throw new ApiError('alreadyInLobby');
+      if (type === 'create' && lobbies.size >= MAX_LOBBIES) {
         throw new ApiError('saturated');
       }
       let target;
-      if (msg.type === 'create') {
+      if (type === 'create') {
         target = new Lobby();
         target.setPassword(msg.password);
         lobbies.set(target.code, target);
@@ -459,49 +457,49 @@ function handle(ws, msg) {
           if (!target.checkPassword(msg.password)) throw new ApiError('wrongPassword');
         }
       }
-      const player = target.addPlayer(ws, msg.name);
-      ws._lobby = target;
-      sendTo(ws, 'init', { youId: player.id, state: target.serialize() });
+      const player = target.addPlayer(socket, msg.name);
+      socket.data.lobby = target;
+      socket.emit('init', { youId: player.id, state: target.serialize() });
       target.system('sysJoined', { name: player.name });
       target.broadcastState();
       break;
     }
     case 'list': {
-      sendTo(ws, 'lobbyList', { lobbies: publicLobbies() });
+      socket.emit('lobbyList', { lobbies: publicLobbies() });
       break;
     }
     case 'reveal': {
-      const { lobby, player } = mustJoined(ws);
+      const { lobby, player } = mustJoined(socket);
       lobby.reveal(player, msg.index);
       break;
     }
     case 'flag': {
-      const { lobby, player } = mustJoined(ws);
+      const { lobby, player } = mustJoined(socket);
       lobby.toggleFlag(player, msg.index);
       break;
     }
     case 'chord': {
-      const { lobby, player } = mustJoined(ws);
+      const { lobby, player } = mustJoined(socket);
       lobby.chord(player, msg.index);
       break;
     }
     case 'settings': {
-      const { lobby, player } = mustJoined(ws);
+      const { lobby, player } = mustJoined(socket);
       lobby.changeSettings(player, msg);
       break;
     }
     case 'chat': {
-      const { lobby, player } = mustJoined(ws);
+      const { lobby, player } = mustJoined(socket);
       const text = cleanText(msg.text, 300);
       if (text) lobby.relayChat(player, text);
       break;
     }
     case 'cursor': {
-      const { lobby, player } = mustJoined(ws);
+      const { lobby, player } = mustJoined(socket);
       const x = Number(msg.x);
       const y = Number(msg.y);
       if (Number.isFinite(x) && Number.isFinite(y)) {
-        lobby.broadcastExcept(ws, 'cursor', {
+        lobby.broadcastExcept(socket, 'cursor', {
           id: player.id,
           x: Math.min(1, Math.max(0, x)),
           y: Math.min(1, Math.max(0, y)),
@@ -510,17 +508,17 @@ function handle(ws, msg) {
       break;
     }
     case 'rename': {
-      const { lobby, player } = mustJoined(ws);
+      const { lobby, player } = mustJoined(socket);
       player.name = cleanText(msg.name, 16) || player.name;
       lobby.broadcastState();
       break;
     }
     case 'leave': {
-      const lobby = ws._lobby;
+      const lobby = socket.data.lobby;
       if (lobby) {
-        lobby.removePlayer(ws);
-        ws._lobby = null;
-        sendTo(ws, 'left', {});
+        lobby.removePlayer(socket);
+        socket.data.lobby = null;
+        socket.emit('left', {});
       }
       break;
     }
@@ -529,42 +527,24 @@ function handle(ws, msg) {
   }
 }
 
-wss.on('connection', (ws) => {
-  ws.isAlive = true;
-  ws.on('pong', () => {
-    ws.isAlive = true;
-  });
-  ws.on('message', (raw) => {
-    let msg;
-    try {
-      msg = JSON.parse(String(raw));
-    } catch {
-      return;
-    }
-    if (!msg || typeof msg.type !== 'string') return;
-    try {
-      handle(ws, msg);
-    } catch (err) {
-      sendTo(ws, 'error', err instanceof ApiError
-        ? { code: err.code, params: err.params }
-        : { code: 'unknown' });
-    }
-  });
-  ws.on('close', () => {
-    if (ws._lobby) ws._lobby.removePlayer(ws);
+io.on('connection', (socket) => {
+  socket.data.lobby = null;
+  for (const type of CLIENT_EVENTS) {
+    socket.on(type, (msg) => {
+      try {
+        handle(socket, type, msg || {});
+      } catch (err) {
+        socket.emit('error', err instanceof ApiError
+          ? { code: err.code, params: err.params }
+          : { code: 'unknown' });
+      }
+    });
+  }
+  socket.on('disconnect', () => {
+    const lobby = socket.data.lobby;
+    if (lobby) lobby.removePlayer(socket);
   });
 });
-
-setInterval(() => {
-  for (const ws of wss.clients) {
-    if (ws.isAlive === false) {
-      ws.terminate();
-      continue;
-    }
-    ws.isAlive = false;
-    ws.ping(() => {});
-  }
-}, 30000);
 
 setInterval(() => {
   const now = Date.now();
@@ -602,4 +582,4 @@ if (require.main === module) {
   start(Number(process.env.PORT) || DEFAULT_PORT);
 }
 
-module.exports = { start, server, wss, lobbies, Lobby };
+module.exports = { start, server, io, lobbies, Lobby };
